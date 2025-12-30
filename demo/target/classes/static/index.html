@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>REST vs WebSocket</title>
+</head>
+<body>
+
+<h2>REST + Polling</h2>
+<button onclick="startPolling()">Запустить polling</button>
+<pre id="pollingOutput"></pre>
+
+<hr>
+
+<h2>WebSocket</h2>
+<button onclick="startWebSocket()">Запустить WebSocket</button>
+<pre id="wsOutput"></pre>
+
+<!-- библиотеки для websocket через sockjs + stomp -->
+<script src="https://cdn.jsdelivr.net/npm/sockjs-client@1/dist/sockjs.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/stompjs@2.3.3/lib/stomp.min.js"></script>
+
+<script>
+    // запуск сценария REST + polling
+    function startPolling() {
+        const output = document.getElementById("pollingOutput");
+        output.textContent = "Запуск...\n";
+        const startTime = performance.now();
+        // запрос на запуск асинхронной задачи
+        fetch("/parse/start", { method: "POST" })
+            .then(r => r.json())
+            .then(data => {
+                const taskId = data.taskId;
+                let counter = 0; // счётчик polling-запросов
+                // опрашиваем сервер о статусе
+                const interval = setInterval(() => {
+                    counter++;
+                    fetch(`/parse/status?taskId=${taskId}`)
+                        .then(r => r.json())
+                        .then(status => {
+                            // если задача завершена, останавливаем polling
+                            if (status.status === "DONE") {
+                                clearInterval(interval);
+                                const time = (performance.now() - startTime).toFixed(0);
+                                output.textContent +=
+                                    `Готово за ${time} мс\n` +
+                                    `HTTP-запросов: ${counter}\n` +
+                                    `Получено записей: ${status.result.length}\n`;
+                            }
+                        });
+                }, 500);
+            });
+    }
+
+    // запуск сценария WebSocket
+    function startWebSocket() {
+        const output = document.getElementById("wsOutput");
+        output.textContent = "Запуск...\n";
+        const startTime = performance.now();
+        // сначала запускаем задачу через REST
+        fetch("/parse/start", { method: "POST" })
+            .then(r => r.json())
+            .then(data => {
+                const taskId = data.taskId;
+                // websocket-соединение
+                const socket = new SockJS("/ws");
+                const stompClient = Stomp.over(socket);
+                // подключаемся к брокеру
+                stompClient.connect({}, () => {
+                    // подписываемся на канал конкретной задачи
+                    stompClient.subscribe(`/topic/parse/${taskId}`, message => {
+                        const time = (performance.now() - startTime).toFixed(0);
+                        const result = JSON.parse(message.body);
+                        output.textContent +=
+                            `Готово за ${time} мс\n` +
+                            `WebSocket-сообщений: 1\n` +
+                            `Получено записей: ${result.length}\n`;
+                        // закрываем соединение после получения результата
+                        stompClient.disconnect();
+                    });
+                });
+            });
+    }
+</script>
+</body>
+</html>
